@@ -1,0 +1,14 @@
+Connected to /dev/cu.usbmodem2103 at 115200 baud
+tone 0 -> A OK
+PASS  Mac USB serial -> Nucleo -> Daisy UART -> Nucleo reply
+sourcews -> A Daisy PG9 toggled
+PASS  Daisy I2S word-select clock toggles
+pins -> Clock activity: BCLK 1, WS 1, DATA 0; SAI SR 0x0
+PASS  Nucleo sees I2S bit clock and word select
+audio -> RX blocks 5146, relay errors 0
+audio -> RX blocks 5525, relay errors 0
+PASS  Nucleo received more I2S blocks with no new relay errors
+Silent frames can leave DATA steady. The analog jack has no return channel.
+load a -> A card interface check failed (CMD8)
+PASS  Daisy received the SD card's CMD0 reply over SPI
+Daisy observed the CMD0 idle response (0x01), then failed the CMD8 interface check.

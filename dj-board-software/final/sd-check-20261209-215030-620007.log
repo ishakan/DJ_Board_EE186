@@ -1,0 +1,17 @@
+tone 0 -> A OK
+audio -> RX blocks 1023398, relay errors 0
+load a -> A OK
+gain a 100 -> A OK
+status a -> A paused
+load b -> B OK
+gain b 100 -> B OK
+status b -> B paused
+fade 0 -> A OK
+play a -> A OK
+status a -> A playing
+status a -> A playing
+status a -> A playing
+status a -> A playing
+status a -> A deck buffer underrun
+pause a -> A OK
+Stopped at 'status a': A deck buffer underrun
