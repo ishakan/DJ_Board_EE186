@@ -84,8 +84,11 @@ TIM_HandleTypeDef htim15;
 #define GRIPPER 6
 
 #define NUM_SERVOS 6	// have 6 daisy-chained servos
-#define STEP_SIZE 20	// each + or - command changes the target by X position counts
+#define STEP_SIZE 100	// each + or - command changes the target by X position counts
 //#define MAX_TRAVEL 500	// allow movement only within X counts of the starting position
+
+#define SERVO_SPEED 500
+#define SERVO_ACCELERATION 30
 
 static uint8_t curServo = WRIST_ROLL;
 
@@ -273,7 +276,7 @@ static int setGoal(uint8_t id, uint16_t position) {
 	// settings are written consecutively, starting at register 41
 	// info from: https://docs.waveshare.com/Memory_Map_Explanation/ST_Servo_Memory_Map_Explanation
     uint8_t data[7] = {
-        10,                             // register 41: acceleration setting
+        SERVO_ACCELERATION,                             // register 41: acceleration setting
         (uint8_t)position,              // register 42: position lower byte
         (uint8_t)(position >> 8),       // register 43: position higher byte
         0,								// register 44: unused for now
@@ -348,7 +351,7 @@ static void enableJoint(uint8_t id) {
 //        return;
 //    }
 
-    servo->speed = 2;
+    servo->speed = SERVO_SPEED;
 
     // set the current position as the target before enabling torque
     if (!setGoal(id, position) || !setTorque(id, 1)) {
@@ -398,14 +401,14 @@ static void moveJoint(uint8_t id, int change) {
 /* goHome(): sends the arm back to the base sitting/home position */
 static void goHome(void) {
 	// Home Position:
-		//	ID 1: 2093
-		//	ID 2: 447
-		//	ID 3: 3399
-		//	ID 4: 2304
-		//	ID 5: 2017
-		//	ID 6: 2470
+		//	ID 1: 2048
+		//	ID 2: 1260
+		//	ID 3: 2395
+		//	ID 4: 2335
+		//	ID 5: 2108
+		//	ID 6: 1828
 
-	const int home[7] = {0, 2093, 447, 3399, 2304, 2017, 2470};
+	const int home[7] = {0, 2048, 1260, 2395, 2335, 2108, 1828};
 
 	for (uint8_t id = 1; id <= NUM_SERVOS; id++) {
 		enableJoint(id);
@@ -418,11 +421,134 @@ static void goHome(void) {
 	}
 }
 
-/* twistKnob(): performs the sequence of moves to turn a knob */
-static void twistKnob(void) {
+/* goToPosition(): sends the arm to a certain position, given an array of the locations where each servo should be */
+static void goToPosition(uint16_t arr[]) {
+	for (uint8_t id = 1; id <= NUM_SERVOS; id++) {
+		enableJoint(id);
 
+		if (!servos[id].enabled) {
+			return;
+		}
+
+		moveJoint(id, arr[id - 1] - servos[id].target);
+	}
+}
+
+/* pressPlayA(): presses the play button on Deck A (moves one posiion on each call) */
+static void pressPlayA(void) {
+
+    static uint8_t position = 0;
+
+    const uint16_t positions[][NUM_SERVOS] = {
+        {1797, 1391, 2753, 1976, 2077, 1828},
+        {1799, 1394, 2725, 2251, 2076, 1828},
+        {1802, 1382, 2814, 2219, 2079, 1824},
+        {1797, 1395, 2727, 2081, 2076, 1828},
+        {2037,  831, 2913, 2437, 2105, 1827}
+    };
+
+    goToPosition(positions[position]);
+
+    position++;
+
+    if (position >= sizeof(positions) / sizeof(positions[0])) {
+        position = 0;
+    }
+}
+
+/* pressSyncA(): presses the sync button on Deck A (moves one position on each call) */
+static void pressSyncA(void) {
+
+    static uint8_t position = 0;
+
+    const uint16_t positions[][NUM_SERVOS] = {
+        {1895, 1616, 2615, 1794, 2106, 1796},
+        {1895, 1703, 2571, 1862, 2108, 1796},
+        {1894, 1604, 2570, 1933, 2108, 1796},
+        {1870, 1569, 2442, 1936, 2108, 1796},
+        {1870, 1575, 2150, 1937, 2108, 1796},
+        {2034,  833, 2908, 2437, 2108, 1828}
+    };
+
+    goToPosition(positions[position]);
+
+    position++;
+
+    if (position >= sizeof(positions) / sizeof(positions[0])) {
+        position = 0;
+    }
+}
+
+/* pressPlayB(): presses the play button on Deck B (moves one position on each call) */
+static void pressPlayB(void) {
+
+    static uint8_t position = 0;
+
+    const uint16_t positions[][NUM_SERVOS] = {
+        {2324, 1745, 1999, 2628, 2100, 1831},
+        {2347, 1805, 2117, 2618, 2099, 1831},
+        {2346, 1691, 2297, 2526, 2098, 1829},
+        {2351, 1750, 1791, 2606, 2099, 1831},
+        {2030, 1746, 1787, 2607, 2100, 1831},
+        {2048, 1260, 2395, 2335, 2108, 1828}  // Home
+    };
+
+    goToPosition(positions[position]);
+
+    position++;
+
+    if (position >= sizeof(positions) / sizeof(positions[0])) {
+        position = 0;
+    }
+}
+
+/* slideUpLeftVolumeSlider(): slides the left volume slider up */
+static void slideUpLeftVolumeSlider(void) {
+
+	static uint8_t position = 0;
 	// Goal Position:
+	const uint16_t positions[][NUM_SERVOS] = {
+	    {2073, 1256, 2421, 2337, 2108, 2768},
+	    {1957,  644, 3408, 1978, 2108, 2766},
+	    {1955,  643, 3412, 1978, 2105, 1848},
+	    {1957,  976, 3238, 1930, 2105, 1846},
+	    {1963, 1004, 3439, 1430, 2104, 1844},
+	    {1962,  999, 3439, 1425, 2103, 2507},
+	    {1961, 1005, 2962, 1425, 2105, 2509},
+	    {2048, 1260, 2395, 2335, 2108, 1828}
+	};
 
+	goToPosition(positions[position]);
+
+	position++;
+
+	if (position >= sizeof(positions) / sizeof(positions[0])) {
+		position = 0;
+	}
+}
+
+/* slideDownRightVolumeSlider(): slides the right volume slider down */
+static void slideDownRightVolumeSlider(void) {
+
+	static uint8_t position = 0;
+	// Goal Position:
+	const uint16_t positions[][NUM_SERVOS] = {
+	    {2046, 1292, 2411, 2334, 2106, 2814},
+	    {2263, 1135, 3117, 1877, 2105, 2399},
+	    {2243, 1136, 3118, 1890, 2102, 1919},
+	    {2206, 1261, 2857, 2336, 2105, 1894},
+	    {2207, 1268, 2773, 2515, 2105, 1894},
+	    {2207, 1267, 2772, 2515, 2105, 2224},
+	    {2048, 1260, 2395, 2335, 2108, 1828}  // Home
+	};
+
+	goToPosition(positions[position]);
+
+	position++;
+
+	if (position >= sizeof(positions) / sizeof(positions[0])) {
+		position = 0;
+	}
 }
 
 
@@ -432,11 +558,18 @@ static void printHelp(void) {
 
 	printf("1-6 = select a motor\r\n");
 	printf("p = read all motor positions\r\n");
-	printf("a = enable selected motor\r\n");
-	printf("+ / - = move selected motor a small step\r\n");
-	printf("x = release selected motor torque (support joint first)\r\n");
+	printf("e = enable selected motor\r\n");
+	printf("+ / - = move selected motor one step\r\n");
 	printf("h = show this help\r\n");
+
 	printf("s = go to starting/home position\r\n");
+	printf("a = robot arm presses play button on deck A\r\n");
+	printf("b = robot arm presses play button on deck B\r\n");
+
+	printf("c = robot arm presses sync button on deck A\r\n");
+
+	printf("v = robot arm moves left volume slider up\r\n");
+	printf("w = robot arm moves right volume slider down\r\n");
 }
 
 /* handleCommand(): performs the action associated with whatever terminal command received */
@@ -453,34 +586,36 @@ static void handleCommand(uint8_t command)
         case 'h':
             printHelp();
             break;
-
         case 'p':
             printPositions();
             break;
-
-        case 'a':
+        case 'e':
             enableJoint(curServo);
             break;
-
         case '+':
             moveJoint(curServo, STEP_SIZE);
             break;
-
         case '-':
             moveJoint(curServo, -STEP_SIZE);
             break;
         case 's':
         	goHome();
         	break;
-        case 'x':
-            servos[curServo].enabled = 0;
-
-            if (setTorque(curServo, 0))
-                printf("Torque OFF\r\n");
-            else
-                printf("Torque release NOT confirmed\r\n");
-            break;
-
+        case 'a':
+        	pressPlayA();
+        	break;
+        case 'b':
+        	pressPlayB();
+        	break;
+        case 'c':
+        	pressSyncA();
+        	break;
+        case 'v':
+        	slideUpLeftVolumeSlider();
+        	break;
+        case 'w':
+        	slideDownRightVolumeSlider();
+        	break;
         default:
             break;
     }
