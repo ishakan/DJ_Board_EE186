@@ -1,7 +1,0 @@
-tone 1 -> A OK
-sourcews -> A Daisy PG9 toggled
-pins -> Clock activity: BCLK 1, WS 1, DATA 1; SAI SR 0x20
-audio -> RX blocks 1022407, relay errors 0
-audio -> RX blocks 1022786, relay errors 0
-tone 0 -> A OK
-PASS
