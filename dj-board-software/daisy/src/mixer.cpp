@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #ifdef EE186_HOST_TEST
 #include "mixer_host_io.h"
 #else
@@ -32,6 +33,21 @@ constexpr unsigned rate_one = 65536;
 // 48000 frames per second * 0.020 seconds = 960 frames.
 // Spreading gain and EQ changes over 20 ms reduces clicks.
 constexpr unsigned ramp_frames = 960;
+
+// Every SD track (TRACK1-5, and DECKA/DECKB as copies of 1 and 2) was time-stretched to
+// 130 BPM and trimmed to start on its first downbeat, so frame 0 is beat 1 of bar 1.
+// MIX_BPM overrides this for a track prepared differently.
+constexpr unsigned track_bpm = 130;
+
+// One 4/4 bar lasts 4 beats * 60 s * 48000 frames / BPM source frames.
+constexpr double bar_frames_bpm = 4 * 60 * 48000.0;
+
+// A synced deck that is already playing rejoins 12000 / 48000 = 250 ms after the sync
+// request, which leaves time to refill its buffer from the new position.
+constexpr unsigned join_lead = 12000;
+
+// A joining point closer than 480 frames (10 ms) waits for the next bar instead.
+constexpr unsigned join_margin = 480;
 
 constexpr char track_extension[] = ".WAV";
 
@@ -79,6 +95,10 @@ struct Deck {
     unsigned bpm = 0;  // Zero means unset. Foreground control owns the original BPM.
     std::atomic<unsigned> rate{rate_one};
     unsigned fraction = 0;  // Source position between frames, owned by the renderer.
+    uint64_t start_frame = 0;  // Track frame at buffer position 0, set when the deck seeks.
+    bool synced = false;       // Follows the other deck's tempo and starts on its bar phase.
+    std::atomic<bool> armed{false};  // Waiting for the other deck to reach join_at.
+    uint64_t join_at = 0;            // Other deck's track frame at which this deck starts.
     uint64_t remaining = 0;
     bool open = false;
     bool read_error = false;
@@ -89,6 +109,8 @@ struct Deck {
     void fill();
     void preload(Deck &other);
     Frame next(unsigned step);
+    // Track frame that plays next. The renderer's sub-frame fraction is ignored.
+    uint64_t position() const { return start_frame + tail.load(); }
 };
 
 // Shared mixer state.
@@ -110,16 +132,6 @@ MixParser parser{};
 #ifndef EE186_HOST_TEST
 namespace {
 using TrackDirectory = DIR;
-// Demo tempo presets indexed by SD track number. Zero leaves the BPM unset.
-constexpr uint8_t track_bpms[] = {
-    0,    // Track number 0 selects a default DECKA or DECKB file.
-    120,  // Track 1
-    125,  // Track 2
-    128,  // Track 3
-    134,  // Track 4
-    140,  // Track 5
-};
-
 DaisySeed board;
 SaiHandle audio;
 DMA_BUFFER_MEM_SECTION int32_t rx_audio[dma_samples], tx_audio[dma_samples];
@@ -341,7 +353,9 @@ inline void Deck::close()
     read_error = false;
     track_number = 0;
     track_frames = 0;
+    start_frame = 0;
     bpm = 0;
+    synced = false;
     rate.store(rate_one);
     reset_buffer();
 }
@@ -353,7 +367,8 @@ inline void Deck::reset_buffer()
     tail.store(0);
     finished.store(false);
     underrun.store(false);
-    remaining = track_frames;
+    armed.store(false);
+    remaining = track_frames - start_frame;
     reset_controls.store(true);
 }
 
@@ -438,14 +453,23 @@ inline Frame Deck::next(unsigned step)
     return sample;
 }
 
+// Start an armed deck once the other deck reaches its joining frame.
+inline bool join(Deck &deck, const Deck &reference)
+{
+    if (!deck.armed.load() || reference.position() < deck.join_at) return false;
+    deck.armed.store(false);
+    deck.playing.store(true);
+    return true;
+}
+
 // Fill the next stereo output block with the deck mix or the test tones.
 void render(int32_t *, int32_t *out, size_t size)
 {
     static unsigned phase = 0;
     const unsigned balance = fade.load();
     const bool test = tone.load();
-    const bool playing_a = decks[0].playing.load();
-    const bool playing_b = decks[1].playing.load();
+    bool playing_a = decks[0].playing.load();
+    bool playing_b = decks[1].playing.load();
     const unsigned rate_a = decks[0].rate.load();
     const unsigned rate_b = decks[1].rate.load();
     for (auto &deck : decks) deck.prepare_controls();
@@ -458,6 +482,9 @@ void render(int32_t *, int32_t *out, size_t size)
             phase = (phase + 1) % 96;
             continue;
         }
+        // Check every frame so a synced deck starts on the exact frame of its bar phase.
+        if (!playing_a && playing_b) playing_a = join(decks[0], decks[1]);
+        if (!playing_b && playing_a) playing_b = join(decks[1], decks[0]);
         const Frame a = playing_a ? decks[0].eq.process(decks[0].next(rate_a)) : Frame{};
         const Frame b = playing_b ? decks[1].eq.process(decks[1].next(rate_b)) : Frame{};
         // Deck gain and crossfader weight are both percentages, so divide by 100 * 100.
@@ -593,6 +620,7 @@ MixResult load(unsigned index, unsigned track_number)
     }
 
     deck.close();
+    decks[1 - index].armed.store(false);
     // Transfer ownership of the read-only FatFs handle and its sector cache.
     deck.file = candidate;
     deck.open = true;
@@ -602,10 +630,7 @@ MixResult load(unsigned index, unsigned track_number)
     deck.reset_buffer();
     deck.preload(decks[1 - index]);
     if (deck.read_error) return MIX_IO_ERROR;
-    if (track_number < sizeof(track_bpms) / sizeof(track_bpms[0])) {
-        const unsigned bpm = track_bpms[track_number];
-        if (bpm >= MIX_BPM_MIN && bpm <= MIX_BPM_MAX) deck.bpm = bpm;
-    }
+    deck.bpm = track_bpm;
     return MIX_OK;
 }
 
@@ -618,19 +643,62 @@ MixResult deck_state(const Deck &deck)
     return deck.playing.load() ? MIX_PLAYING : MIX_PAUSED;
 }
 
-// Return to the start of the track and, when requested, keep an already playing deck going.
-MixResult rewind_deck(unsigned index, bool preserve_playback)
+// Move to a track frame (0 is the start) and, when requested, keep an already playing deck going.
+MixResult seek_deck(unsigned index, uint64_t frame, bool preserve_playback)
 {
     Deck &deck = decks[index];
     if (!deck.open) return MIX_EMPTY;
+    if (frame >= deck.track_frames) return MIX_ENDED;
     const bool resume = preserve_playback && deck_state(deck) == MIX_PLAYING;
     deck.playing.store(false);
-    deck.read_error = f_lseek(&deck.file, deck.wav.offset) != FR_OK;
+    // A deck waiting to join this one would start at the wrong point after the jump.
+    decks[1 - index].armed.store(false);
+    deck.read_error = f_lseek(&deck.file, deck.wav.offset + frame * sizeof(Frame)) != FR_OK;
+    deck.start_frame = frame;
     deck.reset_buffer();
     deck.preload(decks[1 - index]);
     const MixResult result = deck.read_error ? MIX_IO_ERROR : MIX_OK;
     if (result == MIX_OK && resume) deck.playing.store(true);
     return result;
+}
+
+// Fraction of a bar, 0 to just under 1, at a track frame. 0 is a downbeat.
+inline double bar_phase(double frame, double bar)
+{
+    const double bars = frame / bar;
+    return bars - std::floor(bars);
+}
+
+// Line up this deck's downbeats with the playing deck's. The deck is armed and the
+// renderer starts it on the frame where the other deck reaches the same point in its bar.
+// Without seek, a paused deck keeps its position, so a deck cued to beat 1 enters on the
+// other deck's next downbeat. With seek, a playing deck jumps to the bar position the other
+// deck will reach in join_lead frames, so it goes silent only while its buffer refills.
+MixResult phase_lock(unsigned index, bool seek)
+{
+    Deck &deck = decks[index];
+    const Deck &reference = decks[1 - index];
+    const double deck_bar = bar_frames_bpm / deck.bpm;
+    const double reference_bar = bar_frames_bpm / reference.bpm;
+    const double deck_speed = deck.rate.load() / double(rate_one);
+    const double reference_speed = reference.rate.load() / double(rate_one);
+    if (seek) {
+        const double phase = bar_phase(reference.position() + join_lead * reference_speed,
+                                       reference_bar);
+        // Choose the matching point nearest to where this deck would have been by then.
+        const double natural = deck.position() + join_lead * deck_speed;
+        double target = (std::round(natural / deck_bar - phase) + phase) * deck_bar;
+        if (target < 0) target += deck_bar;
+        const MixResult moved = seek_deck(index, static_cast<uint64_t>(target + 0.5), false);
+        if (moved != MIX_OK) return moved;
+    }
+    // Measure after any refill, so a slow SD read only delays the start to a later bar.
+    const double earliest = reference.position() + join_margin * reference_speed;
+    double wait = bar_phase(deck.position(), deck_bar) - bar_phase(earliest, reference_bar);
+    if (wait < 0) wait += 1;
+    deck.join_at = static_cast<uint64_t>(earliest + wait * reference_bar + 0.5);
+    deck.armed.store(true);
+    return MIX_OK;
 }
 
 // Find an available deck for a numbered song and play it if requested.
@@ -704,6 +772,7 @@ MixResult execute(uint8_t command, unsigned index, unsigned value)
             if (!deck.open) return MIX_EMPTY;
             if (value < MIX_BPM_MIN || value > MIX_BPM_MAX) return MIX_BAD_COMMAND;
             deck.bpm = value;
+            deck.synced = false;
             deck.rate.store(rate_one);
             return MIX_OK;
         case MIX_TEMPO_SYNC: {
@@ -716,10 +785,16 @@ MixResult execute(uint8_t command, unsigned index, unsigned value)
             // Allow half speed through double speed to bound the pitch change and SD read demand.
             if (new_rate < rate_one / 2 || new_rate > rate_one * 2) return MIX_TEMPO_RANGE;
             deck.rate.store(new_rate);
+            deck.synced = true;
+            // A deck that is already playing alongside the other jumps onto its bar phase.
+            // A paused deck locks when it starts (see MIX_PLAY).
+            if (deck_state(deck) == MIX_PLAYING && deck_state(reference) == MIX_PLAYING)
+                return phase_lock(index, true);
             return MIX_OK;
         }
         case MIX_TEMPO_RESET:
             if (!deck.open) return MIX_EMPTY;
+            deck.synced = false;
             deck.rate.store(rate_one);
             return MIX_OK;
         case MIX_FADE:
@@ -736,21 +811,38 @@ MixResult execute(uint8_t command, unsigned index, unsigned value)
                 const MixResult loaded = load(index, value);
                 if (loaded != MIX_OK) return loaded;
             }
+            // A second press cancels a start that is still waiting for the downbeat.
+            const bool was_armed = deck.armed.exchange(false);
             const MixResult state = deck_state(deck);
             if (state != MIX_PLAYING && state != MIX_PAUSED) return state;
+            if (was_armed && command == MIX_PLAY_PAUSE && state == MIX_PAUSED) return MIX_PAUSED;
             const bool start = command == MIX_PLAY || state == MIX_PAUSED;
+            const MixResult reply = command == MIX_PLAY ? MIX_OK : start ? MIX_PLAYING : MIX_PAUSED;
+            // A synced deck waits for the bar position that matches its own.
+            if (start && state == MIX_PAUSED && deck.synced &&
+                deck_state(decks[1 - index]) == MIX_PLAYING) {
+                const MixResult locked = phase_lock(index, false);
+                return locked == MIX_OK ? reply : locked;
+            }
             deck.playing.store(start);
-            if (command == MIX_PLAY) return MIX_OK;
-            return start ? MIX_PLAYING : MIX_PAUSED;
+            return reply;
         }
         case MIX_PAUSE:
             if (!deck.open) return MIX_EMPTY;
+            deck.armed.store(false);
             deck.playing.store(false);
             return MIX_OK;
         case MIX_CUE:
-            return value ? load(index, value) : rewind_deck(index, false);
-        case MIX_REWIND:
-            return rewind_deck(index, true);
+            return value ? load(index, value) : seek_deck(index, 0, false);
+        case MIX_REWIND: {
+            // A synced deck restarts on the other deck's next downbeat.
+            if (deck.synced && deck_state(deck) == MIX_PLAYING &&
+                deck_state(decks[1 - index]) == MIX_PLAYING) {
+                const MixResult moved = seek_deck(index, 0, false);
+                return moved == MIX_OK ? phase_lock(index, false) : moved;
+            }
+            return seek_deck(index, 0, true);
+        }
         case MIX_STATUS: {
             const auto state = deck_state(deck);
             if (state != MIX_EMPTY && state != MIX_IO_ERROR && deck.underrun.exchange(false))
