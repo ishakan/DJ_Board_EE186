@@ -1,0 +1,4 @@
+.DS_Store
+
+# Daisy firmware build outputs (make TEST=mixer writes build_mixer/)
+dj-board-software/daisy/build_*/

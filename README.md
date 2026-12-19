@@ -8,7 +8,7 @@ We built a custom embedded DJ board with dual-deck audio playback, real-time aud
 
 ## DJ Board Software
 
-All of the software responsible for the functionality of the DJ board falls under the `dj-board-software` folder, which contains two main subfolders: `nucleo-board-code` and `daisy-seed-code`. These folders contain the firmware for the STM32 Nucleo microcontroller and Daisy Seed audio processing platform, respectively.
+All of the software responsible for the functionality of the DJ board falls under the `dj-board-software` folder, which contains two main subfolders: `nucleo` and `daisy`. These folders contain the firmware for the STM32 Nucleo microcontroller and Daisy Seed audio processing platform, respectively.
 
 The STM32 Nucleo handles the physical user interface of the DJ board, using ADC to read analog inputs from potentiometers and sliders, GPIO to detect button presses, and I2C and DMA to interface with OLED displays. The STM32 communicates with the Daisy Seed via UART through a packet-based communication protocol, transmitting commands for song selection, playback, volume adjustment, crossfading, frequency equalization, and tempo synchronization.
 
@@ -20,7 +20,7 @@ The `robot-arm-software` folder contains the C firmware responsible for controll
 
 ## Mechanical Design
 
-The `CAD-files` folder contains the CAD models for the DJ board's mechanical housing and component layout. The mechanical housing was designed to securely integrate the electronic components, displays, and physical controls while remaining both human-friendly and robot-native. The placement, spacing, and geometry of the buttons, knobs, and sliders were designed with the robotic arm's range of motion and gripper accessibility in mind, enabling both human and robotic interaction with the same physical interface.
+The `mechanical-housing-cad` folder contains the CAD models for the DJ board's mechanical housing and component layout. The mechanical housing was designed to securely integrate the electronic components, displays, and physical controls while remaining both human-friendly and robot-native. The placement, spacing, and geometry of the buttons, knobs, and sliders were designed with the robotic arm's range of motion and gripper accessibility in mind, enabling both human and robotic interaction with the same physical interface.
 
 ## Parts Used
 - 2 × STM32 NUCLEO-L4R5ZI-P development boards
