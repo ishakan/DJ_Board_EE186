@@ -232,6 +232,8 @@ static void record_button_edge(unsigned index)
     if (__HAL_GPIO_EXTI_GET_IT(pin_of_button) == 0) {
     	return;
     }
+    // Without this the pending bit stays set and the handler re-enters forever.
+    __HAL_GPIO_EXTI_CLEAR_IT(pin_of_button);
 
     const unsigned val = (unsigned)1 << index;
 
@@ -306,9 +308,9 @@ static bool button_request(PanelRequest *request)
         if (!(pending_buttons & ((unsigned)1 << i))) continue;
         pending_buttons &= ~((unsigned)1 << i);
         const uint8_t command = button_inputs[i].command;
-        // Allow 3 seconds for cue to refill from SD and 300 ms for the other button commands.
+        // Allow 3 seconds for cue and sync to refill from SD and 300 ms for the other button commands.
         *request = (PanelRequest){command, button_inputs[i].deck, 0,
-                                  command == MIX_REWIND ? 3000 : 300};
+                                  command == MIX_REWIND || command == MIX_TEMPO_SYNC ? 3000 : 300};
         return true;
     }
     return false;
@@ -342,9 +344,6 @@ void SAI1_IRQHandler(void)
     if (status & SAI_xSR_FREQ) {
         const uint16_t left = (uint16_t)receiver->DR;
         const uint16_t right = (uint16_t)receiver->DR;
-
-        const uint32_t left_side = left ^ 0x8000;
-        left_side +
         ((DAC_TypeDef *)0x40007400)->DHR12RD = dac_code(left) | (dac_code(right) << 16);
     }
 }
@@ -364,7 +363,7 @@ static bool send_request(uint8_t command, uint8_t deck, uint8_t value)
 static void print_reply(int code)
 {
     // Play/Pause replies with the new deck state.
-    const bool processed = (MIX_OK || code == MIX_PLAYING || code == MIX_PAUSED);
+    const bool processed = (code == MIX_OK || code == MIX_PLAYING || code == MIX_PAUSED);
     if (processed) {
         printf("%s\r\n", "OK");
     } else {
