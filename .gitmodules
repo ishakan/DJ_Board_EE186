@@ -1,0 +1,3 @@
+[submodule "dj-board-software/daisy/libDaisy"]
+	path = dj-board-software/daisy/libDaisy
+	url = https://github.com/daisyaudio/libDaisy.git
